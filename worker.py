@@ -47,7 +47,7 @@ async def run_worker():
     bot_token = os.getenv("TELEGRAM_BOT_TOKEN")
     db_filename = os.getenv("DB_FILENAME", "bot.db")
     update_interval = int(os.getenv("UPDATE_INTERVAL_SECONDS", 60))
-    position_threshold = int(os.getenv("POSITION_CHANGE_THRESHOLD", 5))
+    
 
     if not bot_token: # Only check bot_token now
         logging.critical("Missing critical environment variables: TELEGRAM_BOT_TOKEN")
@@ -132,12 +132,20 @@ async def run_worker():
                         
                         # Priority 2: Check for position change (only if status is still 2)
                         elif new_status == 2 and new_pos is not None:
+                            # Determine threshold based on current position
+                            if new_pos > 100:
+                                position_threshold = 100
+                            elif new_pos > 50:
+                                position_threshold = 20
+                            else:
+                                position_threshold = 10
+
                             if last_position is None or abs(new_pos - last_position) >= position_threshold:
                                 try:
                                     await bot.send_message(telegram_id, f"🔔 Изменение позиции!\n\nАвтомобиль *{original_regnum}* переместился на позицию *{new_pos}*.", parse_mode="Markdown")
                                     cursor.execute("UPDATE trackings SET last_position = ?, last_changed_date = CURRENT_TIMESTAMP WHERE id = ?", (new_pos, tracking_id))
                                     conn.commit()
-                                    logging.info(f"Notified user {telegram_id} for {original_regnum} of position change to {new_pos}")
+                                    logging.info(f"Notified user {telegram_id} for {original_regnum} of position change to {new_pos} (threshold: {position_threshold})")
                                 except TelegramAPIError as e:
                                     logging.error(f"Failed to send position change message to {telegram_id}: {e}")
 
