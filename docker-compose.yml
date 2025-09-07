@@ -1,3 +1,7 @@
+x-common-volumes: &common_app_data_volume
+  - sqlite-data:/sqlite_data
+  - logs:/logs
+
 services:
   redis:
     image: redis:alpine
@@ -16,7 +20,7 @@ services:
     env_file:
       - .env
     volumes:
-      - sqlite-data:/sqlite_data
+      <<: *common_app_data_volume
     restart: unless-stopped
     depends_on:
       redis:
@@ -28,7 +32,7 @@ services:
     env_file:
       - .env
     volumes:
-      - sqlite-data:/sqlite_data
+      <<: *common_app_data_volume
     restart: unless-stopped
     depends_on:
       - redis
@@ -37,4 +41,6 @@ volumes:
   sqlite-data:
     driver: local
   redis-data:
+    driver: local
+  logs:
     driver: local

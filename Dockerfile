@@ -10,6 +10,8 @@ RUN addgroup --system appgroup && adduser --system --ingroup appgroup appuser
 
 COPY . /app
 
-RUN mkdir -p /app/logs && chown -R appuser:appgroup /app/logs
+RUN mkdir -p /logs && chown -R appuser:appgroup /logs
+
+RUN mkdir -p /sqlite_data && chown -R appuser:appgroup /sqlite_data
 
 USER appuser
