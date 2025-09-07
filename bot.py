@@ -37,7 +37,7 @@ def setup_logging():
     log_formatter = logging.Formatter('%(asctime)s - %(levelname)s - %(message)s')
     
     # File handler
-    log_file = "bot.log"
+    log_file = "/app_logs/bot.log"
     file_handler = logging.handlers.RotatingFileHandler(
         log_file, maxBytes=5*1024*1024, backupCount=3, encoding='utf-8'
     )
