@@ -19,8 +19,7 @@ services:
     command: python bot.py
     env_file:
       - .env
-    volumes:
-      <<: *common_app_data_volume
+    volumes: *common_app_data_volume
     restart: unless-stopped
     depends_on:
       redis:
@@ -31,8 +30,7 @@ services:
     command: python worker.py
     env_file:
       - .env
-    volumes:
-      <<: *common_app_data_volume
+    volumes: *common_app_data_volume
     restart: unless-stopped
     depends_on:
       - redis
