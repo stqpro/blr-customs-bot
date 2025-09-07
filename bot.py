@@ -63,6 +63,7 @@ def setup_logging():
 KB_CHECKPOINTS = "📊 Обстановка на границе"
 KB_ADD_TRACK = "➕ Добавить авто"
 KB_MY_CARS = "🚗 Мои автомобили"
+KB_INFO = "ℹ️ О боте"
 KB_CANCEL = "❌ Отмена"
 KB_BACK = "⬅️ Назад"
 
@@ -84,6 +85,7 @@ def get_main_keyboard() -> ReplyKeyboardMarkup:
         keyboard=[
             [KeyboardButton(text=KB_CHECKPOINTS)],
             [KeyboardButton(text=KB_ADD_TRACK), KeyboardButton(text=KB_MY_CARS)],
+            [KeyboardButton(text=KB_INFO)],
         ],
         resize_keyboard=True,
     )
@@ -129,6 +131,29 @@ async def cancel_handler(message: Message, state: FSMContext):
     logging.info(f"Cancelling state {current_state} for user {message.from_user.id}")
     await state.clear()
     await message.answer("Действие отменено.", reply_markup=get_main_keyboard())
+
+@router.message(F.text == KB_INFO)
+async def info_command(message: Message):
+    info_text = '''ℹ️ **О боте**
+
+Этот бот помогает отслеживать вашу позицию в электронной очереди на границе с Республикой Беларусь.
+
+**Как это работает:**
+1.  Вы добавляете свой автомобиль для отслеживания, указывая пункт пропуска и гос. номер.
+2.  Бот периодически проверяет официальные данные.
+3.  Когда позиция вашего автомобиля в очереди или его статус изменяется, бот присылает вам уведомление.
+
+**Правила отправки уведомлений об изменении позиции:**
+Бот присылает уведомление, только если изменение в очереди является "значительным". Это сделано, чтобы не беспокоить вас по пустякам.
+
+Правила следующие:
+- Если ваша позиция в очереди **больше 100**, уведомление придет при смещении на **100** позиций.
+- Если ваша позиция **от 51 до 100**, уведомление придет при смещении на **20** позиций.
+- Если ваша позиция **50 или меньше**, уведомление придет при смещении на **10** позиций.
+
+Уведомления об изменении **статуса** (например, "Вызван в пункт пропуска") приходят всегда и моментально.
+'''
+    await message.answer(info_text, parse_mode="Markdown")
 
 @router.message(F.text == KB_ADD_TRACK)
 async def track_start(message: Message, state: FSMContext):
