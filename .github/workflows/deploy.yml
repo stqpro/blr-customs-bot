@@ -23,4 +23,4 @@ jobs:
       - name: Pull latest changes
         run: git pull origin main
       - name: Restart application
-        run: docker-compose down && docker-compose up -d --build
+        run: docker compose down && docker compose up -d --build
