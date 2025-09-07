@@ -99,6 +99,7 @@ async def run_worker():
                 for tracking in trackings:
                     telegram_id = tracking['telegram_id']
                     last_position = tracking['last_position']
+                    last_notified_position = tracking['last_notified_position']
                     # Defensively get last_status, as older rows might not have it
                     last_status = tracking['last_status'] if 'last_status' in tracking.keys() else None
                     tracking_id = tracking['id']
@@ -112,6 +113,10 @@ async def run_worker():
                         new_status = vehicle_info['status']
                         original_regnum = vehicle_info['regnum']
 
+                        # Update last_position on every check
+                        cursor.execute("UPDATE trackings SET last_position = ?, last_changed_date = CURRENT_TIMESTAMP WHERE id = ?", (new_pos, tracking_id))
+                        conn.commit()
+
                         # Priority 1: Check for status change
                         if new_status != last_status:
                             notification_text = None
@@ -124,7 +129,7 @@ async def run_worker():
                                 try:
                                     await bot.send_message(telegram_id, notification_text, parse_mode="Markdown")
                                     # We only update the status, not deactivating the tracking anymore
-                                    cursor.execute("UPDATE trackings SET last_status = ?, last_changed_date = CURRENT_TIMESTAMP WHERE id = ?", (new_status, tracking_id))
+                                    cursor.execute("UPDATE trackings SET last_status = ?, last_notified_position = ?, last_changed_date = CURRENT_TIMESTAMP WHERE id = ?", (new_status, new_pos, tracking_id))
                                     conn.commit()
                                     logging.info(f"Notified user {telegram_id} for {original_regnum} of status change to {new_status}")
                                 except TelegramAPIError as e:
@@ -140,10 +145,10 @@ async def run_worker():
                             else:
                                 position_threshold = 10
 
-                            if last_position is None or abs(new_pos - last_position) >= position_threshold:
+                            if last_notified_position is None or abs(new_pos - last_notified_position) >= position_threshold:
                                 try:
                                     await bot.send_message(telegram_id, f"🔔 Автомобиль *{original_regnum}* переместился на позицию *{new_pos}*.", parse_mode="Markdown")
-                                    cursor.execute("UPDATE trackings SET last_position = ?, last_changed_date = CURRENT_TIMESTAMP WHERE id = ?", (new_pos, tracking_id))
+                                    cursor.execute("UPDATE trackings SET last_notified_position = ?, last_changed_date = CURRENT_TIMESTAMP WHERE id = ?", (new_pos, tracking_id))
                                     conn.commit()
                                     logging.info(f"Notified user {telegram_id} for {original_regnum} of position change to {new_pos} (threshold: {position_threshold})")
                                 except TelegramAPIError as e:

@@ -51,6 +51,7 @@ def init_database(db_filename: str):
             vehicle_regnum TEXT NOT NULL, 
             vehicle_type TEXT, 
             last_position INTEGER, 
+            last_notified_position INTEGER,
             last_status INTEGER, 
             last_changed_date DATETIME, 
             is_active BOOLEAN DEFAULT 1, 
@@ -69,11 +70,11 @@ def add_tracking_to_db(db_filename: str, telegram_id: int, checkpoint_id: str, c
     conn = sqlite3.connect(db_filename)
     cursor = conn.cursor()
     try:
-        sql = """INSERT INTO trackings (telegram_id, checkpoint_id, checkpoint_name, vehicle_regnum, vehicle_type, last_position, last_status, is_active, last_changed_date, created_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        sql = """INSERT INTO trackings (telegram_id, checkpoint_id, checkpoint_name, vehicle_regnum, vehicle_type, last_position, last_notified_position, last_status, is_active, last_changed_date, created_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
                  ON CONFLICT(telegram_id, checkpoint_id, vehicle_regnum) 
-                 DO UPDATE SET checkpoint_name=excluded.checkpoint_name, vehicle_type=excluded.vehicle_type, last_position=excluded.last_position, last_status=excluded.last_status, is_active=1, last_changed_date=CURRENT_TIMESTAMP;"""
-        cursor.execute(sql, (telegram_id, checkpoint_id, checkpoint_name, regnum.upper(), vehicle_type, initial_position, initial_status))
+                 DO UPDATE SET checkpoint_name=excluded.checkpoint_name, vehicle_type=excluded.vehicle_type, last_position=excluded.last_position, last_notified_position=excluded.last_position, last_status=excluded.last_status, is_active=1, last_changed_date=CURRENT_TIMESTAMP;"""
+        cursor.execute(sql, (telegram_id, checkpoint_id, checkpoint_name, regnum.upper(), vehicle_type, initial_position, initial_position, initial_status))
         conn.commit()
         logging.info(f"Added/Updated tracking for user {telegram_id}, regnum {regnum.upper()} at {checkpoint_id} with pos {initial_position} and status {initial_status}")
         return True
