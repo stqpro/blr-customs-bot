@@ -8,11 +8,13 @@ on:
 jobs:
   deploy:
     runs-on: self-hosted
+    permissions:
+      contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v2
         with:
-          fetch-depth: 0 # Необходимо для анализа истории коммитов
+          fetch-depth: 0
       - name: Bump version and push tag
         id: tag_version
         uses: mathieudutour/github-tag-action@v6.1
