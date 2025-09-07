@@ -38,7 +38,9 @@ services:
       - redis
 
 volumes:
-  data:
+  sqlite-data:
     driver: local
   redis-data:
+    driver: local
+  logs:
     driver: local
