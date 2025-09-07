@@ -8,6 +8,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 RUN addgroup --system appgroup && adduser --system --ingroup appgroup appuser
 
-USER appuser
+COPY . /app
 
-COPY . .
+RUN mkdir -p /app/logs && chown -R appuser:appgroup /app/logs
+
+USER appuser

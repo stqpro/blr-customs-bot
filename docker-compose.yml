@@ -16,9 +16,7 @@ services:
     env_file:
       - .env
     volumes:
-      - .:/app
       - sqlite-data:/sqlite_data
-      - logs:/app_logs
     restart: unless-stopped
     depends_on:
       redis:
@@ -30,9 +28,7 @@ services:
     env_file:
       - .env
     volumes:
-      - .:/app
       - sqlite-data:/sqlite_data
-      - logs:/app_logs
     restart: unless-stopped
     depends_on:
       - redis
@@ -41,6 +37,4 @@ volumes:
   sqlite-data:
     driver: local
   redis-data:
-    driver: local
-  logs:
     driver: local
