@@ -29,7 +29,7 @@ TELEGRAM_BOT_TOKEN=YOUR_TELEGRAM_BOT_TOKEN
 API_URL=https://api.example.com/
 API_TOKEN=YOUR_API_TOKEN
 MONITORING_TOKEN=YOUR_MONITORING_TOKEN
-DB_FILENAME=bot.db
+DB_FILENAME=/sqlite_data/bot.db
 REDIS_HOST=redis
 REDIS_PORT=6379
 UPDATE_INTERVAL_SECONDS=60
@@ -40,7 +40,7 @@ POSITION_CHANGE_THRESHOLD=5
 *   `API_URL`: Base URL for the border API (e.g., `https://belarusborder.by/api`).
 *   `API_TOKEN`: API token for general checkpoint information.
 *   `MONITORING_TOKEN`: API token for real-time vehicle monitoring data.
-*   `DB_FILENAME`: Name of the SQLite database file (e.g., `bot.db`).
+*   `DB_FILENAME`: Name of the SQLite database file (e.g., `/sqlite_data/bot.db`).
 *   `REDIS_HOST`: Hostname for the Redis server (used for FSM storage, `redis` for Docker Compose).
 *   `REDIS_PORT`: Port for the Redis server.
 *   `UPDATE_INTERVAL_SECONDS`: How often the worker checks for updates (in seconds, default 60).

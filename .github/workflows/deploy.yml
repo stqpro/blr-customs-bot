@@ -20,7 +20,11 @@ jobs:
         uses: mathieudutour/github-tag-action@v6.1
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Pull latest changes
-        run: git pull origin main
+      - name: Create .env file
+        run: |
+          echo "TELEGRAM_BOT_TOKEN=${{ secrets.TELEGRAM_BOT_TOKEN }}" > .env
+          echo "API_TOKEN=${{ secrets.API_TOKEN }}" > .env
+          echo "MONITORING_TOKEN=${{ secrets.MONITORING_TOKEN }}" > .env
+          echo "TELEGRAM_BOT_TOKEN=${{ secrets.TELEGRAM_BOT_TOKEN }}" > .env
       - name: Restart application
         run: docker compose down && docker compose up -d --build

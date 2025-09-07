@@ -234,7 +234,7 @@ async def track_regnum_entered(message: Message, state: FSMContext):
     checkpoint_id = data.get("checkpoint_id")
     checkpoint_name = data.get("checkpoint_name")
     user_regnum = message.text
-    db_filename = os.getenv("DB_FILENAME", "bot.db")
+    db_filename = os.getenv("DB_FILENAME", "/sqlite_data/bot.db")
 
     normalized_user_regnum = user_regnum.upper().replace(" ", "").replace("-", "")
     live_queue = get_vehicles_in_queue(checkpoint_id)
@@ -335,7 +335,7 @@ async def checkpoints_command(message: Message):
 
 @router.message(F.text == KB_MY_CARS)
 async def my_cars_command(message: Message):
-    db_filename = os.getenv("DB_FILENAME", "bot.db")
+    db_filename = os.getenv("DB_FILENAME", "/sqlite_data/bot.db")
     user_cars = get_trackings_for_user(db_filename, message.from_user.id)
 
     if not user_cars:
@@ -371,7 +371,7 @@ async def confirm_delete_car_callback(query: types.CallbackQuery, callback_data:
 
 @router.callback_query(CarCallbackData.filter(F.action == "delete"))
 async def delete_car_callback(query: types.CallbackQuery, callback_data: CarCallbackData):
-    db_filename = os.getenv("DB_FILENAME", "bot.db")
+    db_filename = os.getenv("DB_FILENAME", "/sqlite_data/bot.db")
     tracking_id = callback_data.tracking_id
     
     success = deactivate_tracking_in_db(db_filename, tracking_id, query.from_user.id)
@@ -386,7 +386,7 @@ async def delete_car_callback(query: types.CallbackQuery, callback_data: CarCall
 
 @router.callback_query(CarCallbackData.filter(F.action == "cancel_delete"))
 async def cancel_delete_car_callback(query: types.CallbackQuery, callback_data: CarCallbackData):
-    db_filename = os.getenv("DB_FILENAME", "bot.db")
+    db_filename = os.getenv("DB_FILENAME", "/sqlite_data/bot.db")
     user_cars = get_trackings_for_user(db_filename, query.from_user.id)
     car_data = next((car for car in user_cars if car['id'] == callback_data.tracking_id), None)
 
@@ -411,8 +411,8 @@ async def main():
     setup_logging()
 
     bot_token = os.getenv("TELEGRAM_BOT_TOKEN")
-    db_filename = os.getenv("DB_FILENAME", "bot.db")
-    redis_host = os.getenv("REDIS_HOST", "localhost")
+    db_filename = os.getenv("DB_FILENAME", "/sqlite_data/bot.db")
+    redis_host = os.getenv("REDIS_HOST", "redis")
     redis_port = int(os.getenv("REDIS_PORT", 6379))
 
     if not bot_token or "YOUR_TOKEN_HERE" in bot_token:

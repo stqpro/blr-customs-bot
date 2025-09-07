@@ -45,8 +45,8 @@ async def run_worker():
 
     # --- Get config from .env ---
     bot_token = os.getenv("TELEGRAM_BOT_TOKEN")
-    db_filename = os.getenv("DB_FILENAME", "bot.db")
-    update_interval = int(os.getenv("UPDATE_INTERVAL_SECONDS", 60))
+    db_filename = os.getenv("DB_FILENAME", "/sqlite_data/bot.db")
+    update_interval = int(os.getenv("UPDATE_INTERVAL_SECONDS", 120))
     
 
     if not bot_token: # Only check bot_token now

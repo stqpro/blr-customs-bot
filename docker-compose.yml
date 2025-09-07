@@ -3,7 +3,7 @@ services:
     image: redis:alpine
     restart: unless-stopped
     volumes:
-      - ./redis-data:/data
+      - redis-data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -17,6 +17,7 @@ services:
       - .env
     volumes:
       - .:/app
+      - sqlite-data:/sqlite_data
     restart: unless-stopped
     depends_on:
       redis:
@@ -29,6 +30,13 @@ services:
       - .env
     volumes:
       - .:/app
+      - sqlite-data:/sqlite_data
     restart: unless-stopped
     depends_on:
       - redis
+
+volumes:
+  sqlite-data:
+    driver: local
+  redis-data:
+    driver: local
