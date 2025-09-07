@@ -76,6 +76,14 @@ class CarCallbackData(CallbackData, prefix="car"):
 # --- Helper Functions ---
 def get_car_message_text(car: dict) -> str:
     """Generates the text for a single car message."""
+    vehicle_emoji_map = {
+        "car": "🚗",
+        "truck": "🚚",
+        "bus": "🚌",
+        "motorcycle": "🏍️",
+    }
+    vehicle_emoji = vehicle_emoji_map.get(car.get('vehicle_type'), '❓')
+
     if car['last_status'] == 2:
         status_text = f"прибыл в ЗО\n*Позиция*: {car['last_position']}"
     elif car['last_status'] == 3:
@@ -85,7 +93,7 @@ def get_car_message_text(car: dict) -> str:
     else:
         status_text = "неизвестен"
 
-    return f"🚗 *{car['vehicle_regnum']}*\n\n*Пункт пропуска*: {car['checkpoint_name']}\n*Статус*: {status_text}"
+    return f"{vehicle_emoji} *{car['vehicle_regnum']}*\n\n*Пункт пропуска*: {car['checkpoint_name']}\n*Статус*: {status_text}"
 
 # --- Keyboards ---
 def get_main_keyboard() -> ReplyKeyboardMarkup:

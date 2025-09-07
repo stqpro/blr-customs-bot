@@ -96,7 +96,8 @@ def get_trackings_for_user(db_filename: str, telegram_id: int) -> List[dict]:
             vehicle_regnum, 
             checkpoint_name,
             last_position,
-            last_status
+            last_status,
+            vehicle_type
         FROM trackings
         WHERE telegram_id = ? AND is_active = 1
         ORDER BY created_at DESC
