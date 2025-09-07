@@ -71,13 +71,21 @@ KB_BACK = "⬅️ Назад"
 class CarCallbackData(CallbackData, prefix="car"):
     action: str
     tracking_id: int
-    car_regnum: str # Added for better feedback
+    car_regnum: str
 
 # --- Helper Functions ---
 def get_car_message_text(car: dict) -> str:
     """Generates the text for a single car message."""
-    status_text = f"Позиция: *{car['last_position']}*" if car['last_status'] == 2 else "Вызван в ПП"
-    return f"🚗 *{car['vehicle_regnum']}*\nПункт пропуска: *{car['checkpoint_name']}*\nСтатус: {status_text}"
+    if car['last_status'] == 2:
+        status_text = f"прибыл в ЗО\n*Позиция*: {car['last_position']}"
+    elif car['last_status'] == 3:
+        status_text = "вызван в ПП"
+    elif car['last_status'] == 9:
+        status_text = "аннулирован"
+    else:
+        status_text = "неизвестен"
+
+    return f"🚗 *{car['vehicle_regnum']}*\n\n*Пункт пропуска*: {car['checkpoint_name']}\n*Статус*: {status_text}"
 
 # --- Keyboards ---
 def get_main_keyboard() -> ReplyKeyboardMarkup:
@@ -134,24 +142,24 @@ async def cancel_handler(message: Message, state: FSMContext):
 
 @router.message(F.text == KB_INFO)
 async def info_command(message: Message):
-    info_text = '''ℹ️ **О боте**
+    info_text = '''ℹ️ *О боте*
 
 Этот бот помогает отслеживать вашу позицию в электронной очереди на границе с Республикой Беларусь.
 
-**Как это работает:**
+*Как это работает*
 1.  Вы добавляете свой автомобиль для отслеживания, указывая пункт пропуска и гос. номер.
 2.  Бот периодически проверяет официальные данные.
 3.  Когда позиция вашего автомобиля в очереди или его статус изменяется, бот присылает вам уведомление.
 
-**Правила отправки уведомлений об изменении позиции:**
+*Правила отправки уведомлений об изменении позиции*
 Бот присылает уведомление, только если изменение в очереди является "значительным". Это сделано, чтобы не беспокоить вас по пустякам.
 
 Правила следующие:
-- Если ваша позиция в очереди **больше 100**, уведомление придет при смещении на **100** позиций.
-- Если ваша позиция **от 51 до 100**, уведомление придет при смещении на **20** позиций.
-- Если ваша позиция **50 или меньше**, уведомление придет при смещении на **10** позиций.
+- Если ваша позиция в очереди *больше 100*, уведомление придет при смещении на *100* позиций.
+- Если ваша позиция *от 51 до 100*, уведомление придет при смещении на *20* позиций.
+- Если ваша позиция *50 или меньше*, уведомление придет при смещении на *10* позиций.
 
-Уведомления об изменении **статуса** (например, "Вызван в пункт пропуска") приходят всегда и моментально.
+Уведомления об изменении *статуса* (например, "Вызван в пункт пропуска") приходят всегда и моментально.
 '''
     await message.answer(info_text, parse_mode="Markdown")
 
@@ -189,7 +197,7 @@ async def track_start(message: Message, state: FSMContext):
     keyboard = ReplyKeyboardMarkup(keyboard=keyboard_layout, resize_keyboard=True)
 
     await state.set_state(TrackForm.checkpoint)
-    await message.answer("Выберите пункт пропуска:", reply_markup=keyboard)
+    await message.answer("Выберите *пункт пропуска*.", reply_markup=keyboard, parse_mode="Markdown")
 
 
 @router.message(TrackForm.regnum, F.text == KB_BACK)
@@ -209,14 +217,15 @@ async def track_checkpoint_chosen(message: Message, state: FSMContext):
     checkpoint_id = checkpoint_map.get(checkpoint_name)
 
     if not checkpoint_id:
-        await message.answer("Пожалуйста, выберите пункт пропуска из списка.")
+        await message.answer("Пожалуйста, выберите *пункт пропуска* из списка.", parse_mode="Markdown")
         return
 
     await state.update_data(checkpoint_id=checkpoint_id, checkpoint_name=checkpoint_name)
     await state.set_state(TrackForm.regnum)
     await message.answer(
-        "Теперь введите номер вашего автомобиля (например, 1234 AB-7).",
+        "Теперь введите номер вашего автомобиля _(например, 1234AB7)_. Используйте только цифры и *латинские* буквы.",
         reply_markup=get_back_cancel_keyboard(),
+        parse_mode="Markdown"
     )
 
 @router.message(TrackForm.regnum, F.text)
@@ -259,8 +268,8 @@ async def track_regnum_entered(message: Message, state: FSMContext):
             )
             if success:
                 await message.answer(
-                    f"✅ Отлично! Автомобиль *{car_regnum}* найден в очереди на пункте *{checkpoint_name}*.\n"
-                    f"Текущая позиция: *{position}*.\n\n"
+                    f"✅ Автомобиль *{car_regnum}* найден в очереди на пункте *{checkpoint_name}*.\n"
+                    f"*Текущая позиция*: {position}.\n\n"
                     f"Я сообщу вам об изменении статуса или позиции.",
                     parse_mode="Markdown",
                     reply_markup=get_main_keyboard(),
@@ -312,12 +321,12 @@ async def checkpoints_command(message: Message):
         await status_message.edit_text("❗️ Не удалось получить данные об обстановке на границе. Попробуйте позже.", parse_mode="Markdown")
         return
 
-    message_lines = ["*Актуальная обстановка на пунктах пропуска:*"]
+    message_lines = ["*Актуальная обстановка на пунктах пропуска*"]
     for cp in sorted(checkpoints, key=lambda x: x.name):
         if cp.count_all > 0:
             line = (
-                f"*{cp.name}*\n"
-                f"  Легковые: *{cp.count_car}* | Грузовые: *{cp.count_truck}* | Автобусы: *{cp.count_bus}*\n"
+                f"\n*- {cp.name}*\n"
+                f"🚗 {cp.count_car} | 🚚 {cp.count_truck} | 🚌 {cp.count_bus}"
             )
             message_lines.append(line)
     
@@ -333,7 +342,6 @@ async def my_cars_command(message: Message):
         await message.answer("У вас нет отслеживаемых автомобилей.")
         return
     
-    await message.answer("*Ваши отслеживаемые автомобили:*", parse_mode="Markdown")
     for car in user_cars:
         keyboard = InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(
@@ -403,7 +411,7 @@ async def main():
     setup_logging()
 
     bot_token = os.getenv("TELEGRAM_BOT_TOKEN")
-    db_filename = os.getenv("DB_FILENAME", "bot.db") # Set default value
+    db_filename = os.getenv("DB_FILENAME", "bot.db")
     redis_host = os.getenv("REDIS_HOST", "localhost")
     redis_port = int(os.getenv("REDIS_PORT", 6379))
 

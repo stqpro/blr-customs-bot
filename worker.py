@@ -142,7 +142,7 @@ async def run_worker():
 
                             if last_position is None or abs(new_pos - last_position) >= position_threshold:
                                 try:
-                                    await bot.send_message(telegram_id, f"🔔 Изменение позиции!\n\nАвтомобиль *{original_regnum}* переместился на позицию *{new_pos}*.", parse_mode="Markdown")
+                                    await bot.send_message(telegram_id, f"🔔 Автомобиль *{original_regnum}* переместился на позицию *{new_pos}*.", parse_mode="Markdown")
                                     cursor.execute("UPDATE trackings SET last_position = ?, last_changed_date = CURRENT_TIMESTAMP WHERE id = ?", (new_pos, tracking_id))
                                     conn.commit()
                                     logging.info(f"Notified user {telegram_id} for {original_regnum} of position change to {new_pos} (threshold: {position_threshold})")
