@@ -344,6 +344,10 @@ async def checkpoints_command(message: Message):
 @router.message(F.text == KB_MY_CARS)
 async def my_cars_command(message: Message):
     db_filename = os.getenv("DB_FILENAME", "/sqlite_data/bot.db")
+    
+    # Reset notified position before showing the list
+    reset_notified_position_for_user(db_filename, message.from_user.id)
+    
     user_cars = get_trackings_for_user(db_filename, message.from_user.id)
 
     if not user_cars:

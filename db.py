@@ -127,6 +127,22 @@ def deactivate_tracking_in_db(db_filename: str, tracking_id: int, telegram_id: i
     finally:
         conn.close()
 
+
+def reset_notified_position_for_user(db_filename: str, telegram_id: int):
+    """Resets the last_notified_position to the current last_position for all user's trackings."""
+    conn = sqlite3.connect(db_filename)
+    cursor = conn.cursor()
+    try:
+        sql = "UPDATE trackings SET last_notified_position = last_position WHERE telegram_id = ? AND is_active = 1"
+        cursor.execute(sql, (telegram_id,))
+        conn.commit()
+        logging.info(f"Reset notified position for user {telegram_id} for {cursor.rowcount} trackings.")
+    except sqlite3.Error as e:
+        logging.error(f"Database error in reset_notified_position_for_user: {e}")
+    finally:
+        conn.close()
+
+
 # --- Data Fetching ---
 
 def get_all_checkpoints_from_api() -> List[Checkpoint]:
