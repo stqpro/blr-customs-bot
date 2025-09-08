@@ -29,7 +29,7 @@ from db import (
     get_trackings_for_user,
     deactivate_tracking_in_db,
     get_all_checkpoints_from_api,
-    Checkpoint,
+    reset_notified_position_for_user
 )
 
 def setup_logging():
