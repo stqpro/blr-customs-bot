@@ -31,8 +31,47 @@ from db import (
     get_all_checkpoints_from_api,
     reset_notified_position_for_user
 )
+import traceback
+
+
+async def on_error(update: types.Update, exception: Exception):
+    """
+    Global error handler. Catches all exceptions and sends a report to the admin chat.
+    """
+    admin_chat_id = os.getenv("ADMIN_CHAT_ID")
+    if not admin_chat_id:
+        logging.error("ADMIN_CHAT_ID environment variable not set. Cannot send error report.")
+        return
+
+    # Format the traceback
+    tb_lines = traceback.format_exception(type(exception), exception, exception.__traceback__)
+    tb_text = "".join(tb_lines)
+
+    # Prepare the message
+    error_message = (
+        f"<b>Unhandled Exception Occurred</b>\n\n"
+        f"<b>Type:</b> {type(exception).__name__}\n"
+        f"<b>Message:</b> <pre>{exception}</pre>\n\n"
+        f"<b>Update JSON:</b>\n<pre>{update.model_dump_json(indent=2, exclude_none=True)}</pre>\n\n"
+        f"<b>Traceback:</b>\n<pre>{tb_text}</pre>"
+    )
+
+    # Truncate the message if it's too long for Telegram
+    if len(error_message) > 4096:
+        error_message = error_message[:4090] + "...</pre>"
+
+    try:
+        await update.bot.send_message(
+            chat_id=admin_chat_id,
+            text=error_message,
+            parse_mode="HTML"
+        )
+    except Exception as e:
+        logging.error(f"CRITICAL: Failed to send exception report to admin chat: {e}")
+
 
 def setup_logging():
+
     """Configures logging to both console and a rotating file."""
     log_formatter = logging.Formatter('%(asctime)s - %(levelname)s - %(message)s')
     
@@ -439,6 +478,9 @@ async def main():
     bot = Bot(token=bot_token)
     dp = Dispatcher(storage=storage)
     dp.include_router(router)
+
+    # Register the global error handler
+    dp.errors.register(on_error)
 
     logging.info("Starting bot...")
     await dp.start_polling(bot)
