@@ -34,10 +34,12 @@ from db import (
 import traceback
 
 
-async def on_error(update: types.Update, exception: Exception):
+async def on_error(event: types.ErrorEvent):
     """
     Global error handler. Catches all exceptions and sends a report to the admin chat.
     """
+    update = event.update
+    exception = event.exception
     admin_chat_id = os.getenv("ADMIN_CHAT_ID")
     if not admin_chat_id:
         logging.error("ADMIN_CHAT_ID environment variable not set. Cannot send error report.")
