@@ -1,108 +1,83 @@
 # BLR Customs Bot
 
-Telegram bot for monitoring queues at border checkpoints.
+Telegram-бот показывает очереди на границе Беларуси и сообщает об изменении позиции, вызове в пункт пропуска и аннулировании регистрации. Бот и один фоновый процесс используют общий том SQLite. Redis хранит состояние диалогов.
 
-## Features
+## Запуск
 
-*   **Real-time Queue Status:** Get up-to-date information on vehicle queues (cars, trucks, buses) at various border checkpoints.
-*   **Vehicle Tracking:** Add your vehicle by registration number to track its position and status in the queue.
-*   **Notifications:** Receive automatic notifications when your vehicle's status changes (e.g., called to checkpoint, registration annulled) or its position in the queue significantly shifts.
-*   **Tracked Vehicle Management:** View a list of your currently tracked vehicles and easily deactivate tracking for any of them.
-*   **API Resilience:** Built-in retry mechanism for API calls to handle temporary network issues or service unresponsiveness.
-*   **Detailed Logging:** Comprehensive logging to a file (`bot.log`) for troubleshooting and monitoring.
+Нужны Docker с BuildKit и Docker Compose v2 с поддержкой `--wait`. Создайте `.env` по образцу `.env.example`. Храните его вне Git с доступом только для владельца. Для тестов в CI рабочие токены не требуются.
 
-## Setup and Installation
+| Переменная | Назначение |
+| --- | --- |
+| `TELEGRAM_BOT_TOKEN` | Обязательный токен Telegram |
+| `API_URL` | Обязательный базовый HTTPS-адрес API без параметров запроса |
+| `API_TOKEN`, `MONITORING_TOKEN` | Обязательные токены для каталога и мониторинга соответственно |
+| `ADMIN_CHAT_ID` | Необязательный чат для обезличенных сообщений об ошибках |
+| `DB_FILENAME` | По умолчанию `/sqlite_data/bot.db`. Файл должен находиться в общем томе |
+| `REDIS_HOST`, `REDIS_PORT` | По умолчанию `redis` и `6379` |
+| `UPDATE_INTERVAL_SECONDS` | Пауза после завершения цикла, по умолчанию 120 секунд |
+| `APP_IMAGE` | Локальный тег приложения, по умолчанию `blr-customs-bot:local` |
 
-This project uses Docker and Docker Compose for easy setup and deployment.
-
-### Prerequisites
-
-*   [Docker](https://www.docker.com/get-started)
-*   [Docker Compose](https://docs.docker.com/compose/install/)
-
-### 1. Environment Variables (`.env` file)
-
-Create a `.env` file in the root directory of the project (next to `docker-compose.yml`) and fill in the following variables:
-
-```
-TELEGRAM_BOT_TOKEN=YOUR_TELEGRAM_BOT_TOKEN
-API_URL=https://api.example.com/
-API_TOKEN=YOUR_API_TOKEN
-MONITORING_TOKEN=YOUR_MONITORING_TOKEN
-DB_FILENAME=/sqlite_data/bot.db
-REDIS_HOST=redis
-REDIS_PORT=6379
-UPDATE_INTERVAL_SECONDS=60
-POSITION_CHANGE_THRESHOLD=5
-```
-
-*   `TELEGRAM_BOT_TOKEN`: Your Telegram Bot API token (get it from BotFather).
-*   `API_URL`: Base URL for the border API (e.g., `https://belarusborder.by/api`).
-*   `API_TOKEN`: API token for general checkpoint information.
-*   `MONITORING_TOKEN`: API token for real-time vehicle monitoring data.
-*   `DB_FILENAME`: Name of the SQLite database file (e.g., `/sqlite_data/bot.db`).
-*   `REDIS_HOST`: Hostname for the Redis server (used for FSM storage, `redis` for Docker Compose).
-*   `REDIS_PORT`: Port for the Redis server.
-*   `UPDATE_INTERVAL_SECONDS`: How often the worker checks for updates (in seconds, default 60).
-*   `POSITION_CHANGE_THRESHOLD`: Minimum position change to trigger a notification (default 5).
-
-### 2. Run with Docker Compose
-
-Navigate to the project's root directory in your terminal and run:
+При обновлении сохраните прежнее имя проекта Compose, чтобы подключить существующие тома. Перед первым переходом со старой версии ограничьте доступ к прежним образам и логам. Замените токены, которые могли попасть в них. В новом образе действует список разрешённых файлов для сборки. Не публикуйте вывод `docker compose config` с раскрытыми значениями.
 
 ```bash
-docker-compose up --build -d
+docker compose config --quiet
+docker compose build bot
+docker compose run --rm --no-deps worker python db.py --backup
+docker compose run --rm --no-deps bot python worker.py --dry-run
+docker compose up -d --no-build --wait --wait-timeout 240
+docker compose ps
+docker compose logs -f bot worker
 ```
 
-*   `--build`: Builds the Docker images (necessary for the first run or after code changes).
-*   `-d`: Runs the services in detached mode (in the background).
+Команда `--dry-run` обращается к настоящему API, копирует базу во временный каталог, применяет миграцию к копии и рассчитывает уведомления за один цикл. Она запускается через сервис bot, у которого есть оба токена API. Сеанс Telegram не создаётся. Если активных подписок нет, проверяется первый пункт с очередью. При отсутствии таких пунктов или ошибке API команда завершится с ненулевым кодом. Сверьте список полных категорий в логе с ответами поставщика перед выпуском.
 
-To stop the services:
+## Использование и правила уведомлений
+
+- `/start` открывает меню. «Обстановка на границе» запрашивает актуальные данные.
+- «Добавить авто» предлагает выбрать пункт и ввести госномер латинскими буквами и цифрами. Регистр, пробелы и дефисы при поиске не учитываются. «Назад» возвращает к выбору пункта. «Отмена» или `/cancel` прерывает диалог.
+- «Мои автомобили» показывает активные подписки. Успешный показ карточки обновляет точку отсчёта для уведомлений о позиции. Удаление требует подтверждения.
+- При статусе 2 порог зависит от **новой** позиции. До 50 включительно это 10 мест, с 51 до 100 — 20, выше 100 — 100. Переменная `POSITION_CHANGE_THRESHOLD` не используется.
+- Статусы 3 и 9 означают вызов и аннулирование. Возврат к статусу 2 снова включает уведомления о движении. Доставка выполняется после опроса. При временной ошибке Telegram ожидающее событие остаётся в SQLite. Более новый статус заменяет устаревшее событие. После сбоя между отправкой и подтверждением в БД возможен повтор.
+- Для сообщения о выходе нужны два последовательных успешных ответа без машины. Ответ должен включать все списки для её категории из `api.QUEUES`, например `carLiveQueue` и `carPriority` для автомобиля. Неполные данные или ошибка сбрасывают счётчик отсутствия. Если поставщик пропускает пустые списки, автоматическое завершение может задержаться до уточнения контракта.
+
+## Обновление и резервные копии
+
+На старой базе `--backup` создаёт согласованный снимок рядом с БД в `backups/`, проверяет `integrity_check` и репетирует миграцию на временной копии. На новой установке без файла БД создание копии пропускается. Копии содержат персональные данные. Храните защищённую копию отдельно от рабочего тома и контролируйте срок хранения и свободное место.
+
+При запуске оба процесса проверяют версию схемы под блокировкой SQLite. Миграция 1 добавляет недостающую позицию последнего уведомления, нормализованный ключ, счётчик отсутствия и таблицу ожидающих уведомлений. Для совпадающих номеров одного пользователя на одном пункте остаётся активной самая недавно изменённая подписка. Дубли сохраняются как неактивные записи.
+
+При создании или обновлении pull request и после push в `main` GitHub Actions проверяет генератор версий и запускает тесты с Redis на временном runner GitHub. Тестовый Docker-образ остаётся только на этом runner. Обновление сервера выполняется вручную по инструкции выше.
+
+### Нумерация релизов
+
+После push в `main` и успешного прохождения тестов GitHub Actions создаёт Git-тег и GitHub Release с единым номером версии. Для публикации задание `release` использует разрешение `contents: write`. Для ручной сборки с тем же номером укажите, например, `APP_IMAGE=blr-customs-bot:v1.3.0` в `.env` после выбора соответствующего Git-тега.
+
+Первый релиз получает номер `v0.1.0`. Далее учитывается самое значительное изменение среди всех коммитов после максимального стабильного тега `vX.Y.Z`. Предварительные версии вроде `v2.0.0-rc.1` пропускаются.
+
+| Коммиты после `v1.2.3` | Следующая версия |
+| --- | --- |
+| `feat!:`, `refactor(api)!:` или строка `BREAKING CHANGE:` | `v2.0.0` |
+| `feat:` или `feat(bot):` | `v1.3.0` |
+| `fix:`, `docs:`, `chore:` и остальные | `v1.2.4` |
+
+При повторном запуске на коммите последнего релиза сохраняется его номер. Существующие теги не перемещаются. Если история не содержит последнего стабильного релиза, публикация будет остановлена.
+
+Для предварительного расчёта в полной копии репозитория со всеми тегами выполните `python3 scripts/release_version.py`. Команда читает историю Git без создания тегов и не учитывает незакоммиченные правки. Тесты генератора запускаются командой `python3 -m unittest scripts.test_release_version -v`.
+
+### Откат
+
+1. При ошибочных отключениях остановите воркер командой `docker compose stop worker`. Сохраните текущую БД для сверки с предрелизной копией.
+2. Если предыдущий образ совместим со схемой, укажите его тег в `APP_IMAGE` и выполните `docker compose up -d --no-build --wait`. Для этого требуется доступ к тем же переменным окружения.
+3. При несовместимой схеме остановите оба процесса. Восстановите копию в отдельный файл, проверьте `PRAGMA integrity_check`, число активных подписок и изменения после резервирования. Только после сверки переключите `DB_FILENAME` на восстановленный файл и запустите совместимую версию. Не запускайте две копии polling или воркера с одной базой. Не используйте `docker compose down -v` для отката.
+
+## Разработка
+
+Целевая версия Python 3.13. Исходные зависимости перечислены в `requirements.in`, версии и хеши зафиксированы в `requirements.txt`. Для обновления измените версии в исходном списке и пересоберите файл с помощью uv. Pylint вынесен в `requirements-dev.txt`.
 
 ```bash
-docker-compose down
+uv pip compile --python-version 3.11 --no-header --generate-hashes --only-binary=:all: -o requirements.txt requirements.in
+python -m pip install --require-hashes -r requirements.txt
+python -m unittest discover -s tests -v
 ```
 
-## Usage
-
-Interact with the bot via Telegram.
-
-### Commands and Buttons
-
-*   `/start`: Initiates the conversation and displays the main keyboard.
-*   **📊 Обстановка на границе**: Fetches and displays the current queue situation at all active border checkpoints. This data is fetched live from the API upon request.
-*   **➕ Добавить авто**: Starts a guided process to add your vehicle for tracking. You will be asked to select a checkpoint and enter your vehicle's registration number.
-*   **🚗 Мои автомобили**: Shows a list of all vehicles you are currently tracking. Each vehicle will have an option to deactivate its tracking.
-*   **❌ Отмена**: Cancels any ongoing operation (e.g., adding a car).
-*   **⬅️ Назад**: Navigates back in the "Add Car" flow.
-
-## Database Schema (Simplified)
-
-The bot uses a SQLite database (`bot.db` by default) to store tracking information.
-
-### `trackings` table
-
-Stores information about vehicles being tracked by users.
-
-| Column Name        | Type      | Description                                                              |
-| :----------------- | :-------- | :----------------------------------------------------------------------- |
-| `id`               | `INTEGER` | Primary key, auto-incrementing.                                          |
-| `telegram_id`      | `INTEGER` | Telegram user ID who is tracking the vehicle.                            |
-| `checkpoint_id`    | `TEXT`    | Unique ID of the border checkpoint.                                      |
-| `checkpoint_name`  | `TEXT`    | Name of the border checkpoint (e.g., "Брест").                           |
-| `vehicle_regnum`   | `TEXT`    | Vehicle registration number (normalized to uppercase, no spaces/dashes). |
-| `vehicle_type`     | `TEXT`    | Type of vehicle (e.g., "car", "truck").                                  |
-| `last_position`    | `INTEGER` | Last known position of the vehicle in the queue.                         |
-| `last_status`      | `INTEGER` | Last known status of the vehicle (e.g., 2 for in queue, 3 for called).   |
-| `last_changed_date`| `DATETIME`| Timestamp of the last status or position change, or reactivation.        |
-| `is_active`        | `BOOLEAN` | `1` if actively tracking, `0` if deactivated (soft delete).              |
-| `created_at`       | `DATETIME`| Timestamp when the tracking was first added.                             |
-
-## Troubleshooting and Logging
-
-Detailed logs are written to `bot.log` in the project's root directory. This file rotates automatically to prevent excessive growth. If you encounter issues, check this file for error messages and debugging information.
-
-```bash
-# To view logs in real-time (if running with docker-compose up):
-docker-compose logs -f
-```
+Версия 3.11 в команде подбора зависимостей сохраняет совместимость с прежней средой. Для интеграционного теста Redis задайте `TEST_REDIS_URL` с адресом отдельной тестовой базы. Тест меняет состояние диалога в ней. Остальные проверки используют временные файлы, локальный HTTP-сервер и заглушки Telegram.

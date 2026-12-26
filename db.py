@@ -1,223 +1,248 @@
+"""SQLite storage shared by the Telegram bot and the single polling worker."""
+import argparse
+import logging
 import os
 import sqlite3
-import requests
-import logging
-import time
-from dataclasses import dataclass
-from typing import List, Optional
+from contextlib import closing, contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
-# --- Data Classes ---
-# This is still needed for the API response, but not for the DB
-@dataclass
-class Checkpoint:
-    id: str
-    name: str
-    address: str
-    phone: str
-    count_all: int
-    count_car: int
-    count_truck: int
-    count_bus: int
-    count_motorcycle: int
-
-    @classmethod
-    def from_dict(cls, data: dict):
-        return cls(
-            id=data.get("id"),
-            name=data.get("name"),
-            address=data.get("address"),
-            phone=data.get("phone"),
-            count_all=data.get("countAll"),
-            count_car=data.get("countCar"),
-            count_truck=data.get("countTruck"),
-            count_bus=data.get("countBus"),
-            count_motorcycle=data.get("countMotorcycle"),
-        )
-
-# --- Database Functions ---
-
-def init_database(db_filename: str):
-    """Initializes the database and creates tables if they don't exist."""
-    conn = sqlite3.connect(db_filename)
-    cursor = conn.cursor()
-    
-    # Create trackings table without foreign key and with checkpoint_name
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS trackings (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, 
-            telegram_id INTEGER NOT NULL, 
-            checkpoint_id TEXT NOT NULL, 
-            checkpoint_name TEXT NOT NULL,
-            vehicle_regnum TEXT NOT NULL, 
-            vehicle_type TEXT, 
-            last_position INTEGER, 
-            last_notified_position INTEGER,
-            last_status INTEGER, 
-            last_changed_date DATETIME, 
-            is_active BOOLEAN DEFAULT 1, 
-            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-        );
-    """)
-
-    # Ensure the UNIQUE constraint/index exists, which is crucial for ON CONFLICT
-    cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_trackings_user_checkpoint_vehicle ON trackings (telegram_id, checkpoint_id, vehicle_regnum);")
-
-    conn.commit()
-    conn.close()
-
-def add_tracking_to_db(db_filename: str, telegram_id: int, checkpoint_id: str, checkpoint_name: str, regnum: str, vehicle_type: str, initial_position: int, initial_status: int) -> bool:
-    """Adds or updates a vehicle to track in the database. Returns True on success, False on failure."""
-    conn = sqlite3.connect(db_filename)
-    cursor = conn.cursor()
-    try:
-        sql = """INSERT INTO trackings (telegram_id, checkpoint_id, checkpoint_name, vehicle_regnum, vehicle_type, last_position, last_notified_position, last_status, is_active, last_changed_date, created_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-                 ON CONFLICT(telegram_id, checkpoint_id, vehicle_regnum) 
-                 DO UPDATE SET checkpoint_name=excluded.checkpoint_name, vehicle_type=excluded.vehicle_type, last_position=excluded.last_position, last_notified_position=excluded.last_position, last_status=excluded.last_status, is_active=1, last_changed_date=CURRENT_TIMESTAMP;"""
-        cursor.execute(sql, (telegram_id, checkpoint_id, checkpoint_name, regnum.upper(), vehicle_type, initial_position, initial_position, initial_status))
-        conn.commit()
-        logging.info(f"Added/Updated tracking for user {telegram_id}, regnum {regnum.upper()} at {checkpoint_id} with pos {initial_position} and status {initial_status}")
-        return True
-    except sqlite3.Error as e:
-        logging.error(f"Database error in add_tracking_to_db: {e}")
-        return False
-    finally:
-        conn.close()
-
-def get_trackings_for_user(db_filename: str, telegram_id: int) -> List[dict]:
-    """Retrieves all active trackings for a specific user."""
-    conn = sqlite3.connect(db_filename)
-    conn.row_factory = sqlite3.Row
-    cursor = conn.cursor()
-    # Select checkpoint_name directly from the trackings table
-    sql = """
-        SELECT 
-            id, 
-            vehicle_regnum, 
-            checkpoint_name,
-            last_position,
-            last_status,
-            vehicle_type
-        FROM trackings
-        WHERE telegram_id = ? AND is_active = 1
-        ORDER BY created_at DESC
-    """
-    cursor.execute(sql, (telegram_id,))
-    rows = cursor.fetchall()
-    conn.close()
-    return [dict(row) for row in rows]
-
-def deactivate_tracking_in_db(db_filename: str, tracking_id: int, telegram_id: int) -> bool:
-    """Deactivates a specific tracking entry owned by a user by setting is_active to 0."""
-    conn = sqlite3.connect(db_filename)
-    cursor = conn.cursor()
-    try:
-        # The WHERE clause ensures a user can only deactivate their own trackings
-        cursor.execute("UPDATE trackings SET is_active = 0, last_changed_date = CURRENT_TIMESTAMP WHERE id = ? AND telegram_id = ?", (tracking_id, telegram_id))
-        conn.commit()
-        if cursor.rowcount > 0:
-            logging.info(f"User {telegram_id} deactivated tracking entry {tracking_id}.")
-            return True
-        else:
-            logging.warning(f"User {telegram_id} attempted to deactivate non-existent or unauthorized tracking entry {tracking_id}.")
-            return False
-    except sqlite3.Error as e:
-        logging.error(f"Database error in deactivate_tracking_in_db: {e}")
-        return False
-    finally:
-        conn.close()
+from api import Snapshot, normalize
 
 
-def reset_notified_position_for_user(db_filename: str, telegram_id: int):
-    """Resets the last_notified_position to the current last_position for all user's trackings."""
-    conn = sqlite3.connect(db_filename)
-    cursor = conn.cursor()
-    try:
-        sql = "UPDATE trackings SET last_notified_position = last_position WHERE telegram_id = ? AND is_active = 1"
-        cursor.execute(sql, (telegram_id,))
-        conn.commit()
-        logging.info(f"Reset notified position for user {telegram_id} for {cursor.rowcount} trackings.")
-    except sqlite3.Error as e:
-        logging.error(f"Database error in reset_notified_position_for_user: {e}")
-    finally:
-        conn.close()
+@contextmanager
+def connection(filename, *, write=False):
+    with closing(sqlite3.connect(filename, timeout=5)) as conn, conn:
+        conn.row_factory = sqlite3.Row
+        if write:
+            conn.execute("BEGIN IMMEDIATE")
+        yield conn
 
 
-# --- Data Fetching ---
-
-def get_all_checkpoints_from_api() -> List[Checkpoint]:
-    """Fetches the list of all available checkpoints from the API with retries."""
-    api_url = os.getenv("API_URL")
-    api_token = os.getenv("API_TOKEN")
-    if not api_url or not api_token:
-        logging.error("API_URL and API_TOKEN must be set in the .env file.")
-        return []
-    
-    retries = 3
-    for i in range(retries):
-        try:
-            response = requests.get(api_url + "/checkpoint", params={"token": api_token}, timeout=10)
-            response.raise_for_status()
-            api_data = response.json()
-            logging.info(f"Fetched {len(api_data.get('result', []))} checkpoints from API.")
-            return [Checkpoint.from_dict(item) for item in api_data["result"]]
-        except requests.exceptions.RequestException as e:
-            logging.warning(f"Attempt {i + 1} of {retries} failed for get_all_checkpoints_from_api: {e}")
-            if i < retries - 1:
-                time.sleep(5)
-            else:
-                logging.error(f"All {retries} attempts failed for get_all_checkpoints_from_api.")
-        except (KeyError, TypeError) as e:
-            logging.error(f"Error parsing JSON response in get_all_checkpoints_from_api: {e}")
-            break # Do not retry on JSON parsing errors
-    
-    return []
-
-def get_vehicles_in_queue(checkpoint_id: str) -> Optional[List[dict]]:
-    """Fetches the list of vehicles in the queue for a specific checkpoint with retries."""
-    api_url = os.getenv("API_URL")
-    monitoring_token = os.getenv("MONITORING_TOKEN")
-    if not api_url or not monitoring_token:
-        logging.error("API_URL and MONITORING_TOKEN must be set.")
-        return None
-
-    retries = 3
-    for i in range(retries):
-        try:
-            response = requests.get(
-                f"{api_url}/monitoring-new",
-                params={"token": monitoring_token, "checkpointId": checkpoint_id},
-                timeout=10,
+def init_database(filename):
+    # The lock also serializes first startup of bot and worker on the same volume.
+    with connection(filename, write=True) as conn:
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        if version > 1:
+            raise RuntimeError("Unsupported database version")
+        if version == 1:
+            return
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS trackings (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                telegram_id INTEGER NOT NULL,
+                checkpoint_id TEXT NOT NULL,
+                checkpoint_name TEXT NOT NULL,
+                vehicle_regnum TEXT NOT NULL,
+                vehicle_type TEXT,
+                last_position INTEGER,
+                last_notified_position INTEGER,
+                last_status INTEGER,
+                last_changed_date DATETIME,
+                is_active BOOLEAN DEFAULT 1,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP
             )
-            response.raise_for_status()
-            data = response.json()
+        """)
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(trackings)")}
+        if "last_notified_position" not in columns:
+            conn.execute("ALTER TABLE trackings ADD COLUMN last_notified_position INTEGER")
+            conn.execute("UPDATE trackings SET last_notified_position = last_position")
+        conn.execute("ALTER TABLE trackings ADD COLUMN missing_count INTEGER NOT NULL DEFAULT 0")
+        conn.execute("ALTER TABLE trackings ADD COLUMN plate_key TEXT")
+        # Retain duplicate rows as history, keeping the latest active subscription.
+        seen = set()
+        duplicates = 0
+        for row in conn.execute("SELECT * FROM trackings ORDER BY last_changed_date DESC, id DESC"):
+            plate = normalize(row["vehicle_regnum"])
+            key = row["telegram_id"], row["checkpoint_id"], plate
+            active = row["is_active"]
+            if active and key in seen:
+                active = 0
+                duplicates += 1
+            if active:
+                seen.add(key)
+            conn.execute("UPDATE trackings SET plate_key=?, is_active=? WHERE id=?",
+                         (plate, active, row["id"]))
+        if duplicates:
+            logging.warning("Archived %d duplicate subscriptions", duplicates)
+        conn.execute("""
+            CREATE UNIQUE INDEX active_plate ON trackings(telegram_id, checkpoint_id, plate_key)
+            WHERE is_active=1
+        """)
+        conn.execute("""
+            CREATE TABLE notifications (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                tracking_id INTEGER NOT NULL UNIQUE REFERENCES trackings(id),
+                event TEXT NOT NULL,
+                position INTEGER
+            )
+        """)
+        conn.execute("PRAGMA user_version=1")
 
-            all_vehicles = []
-            queue_map = {
-                "truckLiveQueue": "truck", "truckPriority": "truck", "truckGpk": "truck",
-                "busLiveQueue": "bus", "busPriority": "bus",
-                "carLiveQueue": "car", "carPriority": "car",
-                "motorcycleLiveQueue": "motorcycle", "motorcyclePriority": "motorcycle"
-            }
-            
-            for queue_name, vehicle_type in queue_map.items():
-                if queue_name in data and data[queue_name]:
-                    for vehicle in data[queue_name]:
-                        vehicle['type'] = vehicle_type
-                        all_vehicles.append(vehicle)
-            
-            return [
-                { "regnum": v['regnum'], "status": v['status'], "type": v['type'], "order_id": v.get('order_id') }
-                for v in all_vehicles if 'regnum' in v and 'status' in v and 'type' in v
-            ]
-        except requests.exceptions.RequestException as e:
-            logging.warning(f"Attempt {i + 1} of {retries} failed for get_vehicles_in_queue ({checkpoint_id}): {e}")
-            if i < retries - 1:
-                time.sleep(5)
+
+def add_tracking_to_db(db_filename, telegram_id, checkpoint_id, checkpoint_name, regnum,
+                       vehicle_type, initial_position, initial_status):
+    plate = normalize(regnum)
+    try:
+        with connection(db_filename, write=True) as conn:
+            row = conn.execute("""
+                SELECT id FROM trackings WHERE telegram_id=? AND checkpoint_id=? AND plate_key=?
+                ORDER BY is_active DESC, id DESC LIMIT 1
+            """, (telegram_id, checkpoint_id, plate)).fetchone()
+            values = (checkpoint_name, vehicle_type, initial_position, initial_position, initial_status)
+            if row:
+                conn.execute("""
+                    UPDATE trackings SET checkpoint_name=?, vehicle_type=?, last_position=?,
+                    last_notified_position=?, last_status=?, is_active=1, missing_count=0,
+                    last_changed_date=CURRENT_TIMESTAMP WHERE id=?
+                """, (*values, row["id"]))
+                conn.execute("DELETE FROM notifications WHERE tracking_id=?", (row["id"],))
             else:
-                logging.error(f"All {retries} attempts failed for get_vehicles_in_queue ({checkpoint_id}).")
-        except (KeyError, TypeError, ValueError) as e:
-            logging.error(f"Error parsing monitoring JSON response for {checkpoint_id}: {e}")
-            return None # Do not retry on JSON parsing errors
+                conn.execute("""
+                    INSERT INTO trackings (checkpoint_name, vehicle_type, last_position,
+                        last_notified_position, last_status, telegram_id, checkpoint_id,
+                        plate_key, vehicle_regnum, last_changed_date)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                """, (*values, telegram_id, checkpoint_id, plate, regnum.upper()))
+        return True
+    except sqlite3.Error as exc:
+        logging.error("Cannot save subscription: %s", type(exc).__name__)
+        return False
 
-    return None
+
+def get_trackings_for_user(db_filename, telegram_id):
+    with connection(db_filename) as conn:
+        return [dict(row) for row in conn.execute("""
+            SELECT * FROM trackings WHERE telegram_id=? AND is_active=1 ORDER BY created_at DESC
+        """, (telegram_id,))]
+
+
+def deactivate_tracking_in_db(db_filename, tracking_id, telegram_id):
+    with connection(db_filename, write=True) as conn:
+        result = conn.execute("""
+            UPDATE trackings SET is_active=0, last_changed_date=CURRENT_TIMESTAMP
+            WHERE id=? AND telegram_id=? AND is_active=1
+        """, (tracking_id, telegram_id))
+        if result.rowcount:
+            conn.execute("DELETE FROM notifications WHERE tracking_id=?", (tracking_id,))
+            return True
+        return False
+
+
+def mark_viewed(filename, telegram_id, tracking_id, position):
+    with connection(filename, write=True) as conn:
+        updated = conn.execute("""
+            UPDATE trackings SET last_notified_position=?
+            WHERE id=? AND telegram_id=? AND is_active=1 AND last_status=2 AND last_position=?
+        """, (position, tracking_id, telegram_id, position))
+        if updated.rowcount:
+            conn.execute("DELETE FROM notifications WHERE tracking_id=? AND event='position'",
+                         (tracking_id,))
+
+
+def active_checkpoints(filename):
+    with connection(filename) as conn:
+        return [row[0] for row in conn.execute(
+            "SELECT DISTINCT checkpoint_id FROM trackings WHERE is_active=1")]
+
+
+def apply_snapshot(filename, checkpoint_id, snapshot: Snapshot | None):
+    """Update observed state and enqueue the latest relevant event atomically."""
+    with connection(filename, write=True) as conn:
+        rows = conn.execute("SELECT * FROM trackings WHERE checkpoint_id=? AND is_active=1",
+                            (checkpoint_id,)).fetchall()
+        for row in rows:
+            key = row["id"]
+            vehicle = snapshot.vehicles.get(row["plate_key"]) if snapshot else None
+            if vehicle is None:
+                if snapshot is None or row["vehicle_type"] not in snapshot.complete_types:
+                    conn.execute("UPDATE trackings SET missing_count=0 WHERE id=?", (key,))
+                    continue
+                if row["missing_count"] == 0:
+                    conn.execute("UPDATE trackings SET missing_count=1 WHERE id=?", (key,))
+                    continue
+                conn.execute("""
+                    UPDATE trackings SET is_active=0, last_changed_date=CURRENT_TIMESTAMP WHERE id=?
+                """, (key,))
+                enqueue(conn, key, "left", None)
+                continue
+
+            status, position = vehicle.status, vehicle.position
+            previous = row["last_notified_position"]
+            changed = status != row["last_status"]
+            if changed:
+                # A newer state supersedes an undelivered, now stale notification.
+                conn.execute("DELETE FROM notifications WHERE tracking_id=?", (key,))
+                if status in (3, 9):
+                    enqueue(conn, key, "called" if status == 3 else "cancelled", position)
+                elif status == 2:
+                    previous = position
+            elif status == 2 and position is not None:
+                threshold = 100 if position > 100 else 20 if position > 50 else 10
+                if previous is None or abs(position - previous) >= threshold:
+                    enqueue(conn, key, "position", position)
+                else:
+                    conn.execute("DELETE FROM notifications WHERE tracking_id=? AND event='position'",
+                                 (key,))
+            if changed or position != row["last_position"] or row["missing_count"]:
+                conn.execute("""
+                    UPDATE trackings SET last_status=?, last_position=?, last_notified_position=?,
+                    missing_count=0, last_changed_date=CURRENT_TIMESTAMP WHERE id=?
+                """, (status, position, previous, key))
+
+
+def enqueue(conn, tracking_id, event, position):
+    conn.execute("INSERT OR REPLACE INTO notifications(tracking_id,event,position) VALUES (?,?,?)",
+                 (tracking_id, event, position))
+
+
+def pending(filename):
+    with connection(filename) as conn:
+        return conn.execute("""
+            SELECT n.*, t.telegram_id, t.vehicle_regnum FROM notifications n
+            JOIN trackings t ON t.id=n.tracking_id ORDER BY n.id
+        """).fetchall()
+
+
+def acknowledge(filename, notification_id, *, blocked=False):
+    with connection(filename, write=True) as conn:
+        row = conn.execute("SELECT * FROM notifications WHERE id=?", (notification_id,)).fetchone()
+        if row:
+            if blocked:
+                conn.execute("UPDATE trackings SET is_active=0 WHERE id=?", (row["tracking_id"],))
+            else:
+                conn.execute("UPDATE trackings SET last_notified_position=? WHERE id=?",
+                             (row["position"], row["tracking_id"]))
+            conn.execute("DELETE FROM notifications WHERE id=?", (notification_id,))
+
+
+def backup_database(filename):
+    """Take a consistent online backup and rehearse the migration on a disposable copy."""
+    source = Path(filename)
+    if not source.exists():
+        return None
+    directory = source.parent / "backups"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    backup = directory / f"{source.name}.{timestamp}.bak"
+    backup.touch(mode=0o600, exist_ok=False)
+    with TemporaryDirectory() as temp:
+        rehearsal = Path(temp) / "copy.db"
+        with connection(source) as live, connection(backup) as copy, connection(rehearsal) as test:
+            live.backup(copy)
+            if copy.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                raise RuntimeError("Backup integrity check failed")
+            copy.backup(test)
+        init_database(rehearsal)
+    return backup
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--backup", action="store_true")
+    filename = os.getenv("DB_FILENAME", "/sqlite_data/bot.db")
+    if parser.parse_args().backup:
+        print(backup_database(filename) or "No existing database")
+    else:
+        init_database(filename)
