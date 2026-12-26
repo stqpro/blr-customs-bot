@@ -7,6 +7,11 @@ from dataclasses import dataclass
 
 import aiohttp
 
+DEFAULT_USER_AGENT = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+
 QUEUES = {
     "truck": ("truckLiveQueue", "truckPriority", "truckGpk"),
     "bus": ("busLiveQueue", "busPriority"),
@@ -113,6 +118,7 @@ class BorderAPI:
     def __init__(self, session: aiohttp.ClientSession):
         self.session = session
         self.base = os.environ["API_URL"].rstrip("/")
+        self.user_agent = os.getenv("API_USER_AGENT", "").strip() or DEFAULT_USER_AGENT
 
     async def _get(self, path, parser, **params):
         for attempt in range(3):
@@ -120,6 +126,7 @@ class BorderAPI:
             try:
                 async with self.session.get(
                     f"{self.base}/{path}", params=params, allow_redirects=False,
+                    headers={"User-Agent": self.user_agent},
                     timeout=aiohttp.ClientTimeout(total=10),
                 ) as response:
                     if response.status == 200:

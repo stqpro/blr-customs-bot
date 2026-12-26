@@ -16,6 +16,7 @@ x-common-env: &common-env
   DB_FILENAME: ${DB_FILENAME:-/sqlite_data/bot.db}
   TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?missing Telegram token}
   API_URL: ${API_URL:?missing API URL}
+  API_USER_AGENT: ${API_USER_AGENT:-}
   MONITORING_TOKEN: ${MONITORING_TOKEN:?missing monitoring token}
 
 services:
