@@ -8,7 +8,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 
 import bot
-from api import BorderAPI, parse_checkpoints, parse_queue
+from api import DEFAULT_USER_AGENT, BorderAPI, parse_checkpoints, parse_queue
 
 
 class ParsingTests(unittest.TestCase):
@@ -49,13 +49,22 @@ class HTTPTests(unittest.IsolatedAsyncioTestCase):
         server = TestServer(app)
         await server.start_server()
         self.addAsyncCleanup(server.close)
-        env = patch.dict(os.environ, API_URL=str(server.make_url("/")),
+        env = patch.dict(os.environ, API_URL=str(server.make_url("/")), API_USER_AGENT="",
                          API_TOKEN="private", MONITORING_TOKEN="private")
         env.start()
         self.addCleanup(env.stop)
         session = aiohttp.ClientSession()
         self.addAsyncCleanup(session.close)
         self.api = BorderAPI(session)
+
+    async def test_default_user_agent_on_both_endpoints(self):
+        self.release.set()
+        self.responses = [web.json_response({"result": []}), web.json_response({"carLiveQueue": []})]
+        await self.api.checkpoints()
+        await self.api.queue("A")
+        self.assertEqual([r.path for r in self.requests], ["/checkpoint", "/monitoring-new"])
+        for request in self.requests:
+            self.assertEqual(request.headers.getall("User-Agent"), [DEFAULT_USER_AGENT])
 
     async def test_unavailable(self):
         self.release.set()
@@ -81,13 +90,14 @@ class HTTPTests(unittest.IsolatedAsyncioTestCase):
             self.responses.append(response)
             self.assertIsNone(await self.api.queue("A"))
 
-    async def test_429_and_empty(self):
+    async def test_429_preserves_custom_user_agent_on_retry(self):
         self.release.set()
         self.responses = [web.Response(status=429, headers={"Retry-After": "0"}),
                           web.json_response({"carLiveQueue": [], "carPriority": []})]
-        result = await self.api.queue("A")
+        with patch.dict(os.environ, API_USER_AGENT="CustomClient/1.0"):
+            result = await BorderAPI(self.api.session).queue("A")
         self.assertEqual(result.vehicles, {})
-        self.assertEqual(len(self.requests), 2)
+        self.assertEqual([r.headers["User-Agent"] for r in self.requests], ["CustomClient/1.0"] * 2)
 
     async def test_slow_api_does_not_block_start(self):
         self.responses = [web.json_response({"result": []})]
