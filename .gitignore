@@ -4,3 +4,7 @@ venv/
 *.db
 redis-data/
 *.log
+.env.*
+!.env.example
+.venv/
+*.db-*

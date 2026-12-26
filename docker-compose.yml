@@ -1,10 +1,26 @@
-x-common-volumes: &common_app_data_volume
-  - sqlite-data:/sqlite_data
-  - logs:/logs
+x-app: &app
+  image: ${APP_IMAGE:-blr-customs-bot:local}
+  build: .
+  restart: unless-stopped
+  volumes:
+    - sqlite-data:/sqlite_data
+  tmpfs:
+    - /tmp
+  logging:
+    driver: local
+    options:
+      max-size: "5m"
+      max-file: "3"
+
+x-common-env: &common-env
+  DB_FILENAME: ${DB_FILENAME:-/sqlite_data/bot.db}
+  TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?missing Telegram token}
+  API_URL: ${API_URL:?missing API URL}
+  MONITORING_TOKEN: ${MONITORING_TOKEN:?missing monitoring token}
 
 services:
   redis:
-    image: redis:alpine
+    image: redis:alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
     restart: unless-stopped
     volumes:
       - redis-data:/data
@@ -15,30 +31,25 @@ services:
       retries: 5
 
   bot:
-    build: .
+    <<: *app
     command: python bot.py
-    env_file:
-      - .env
-    volumes: *common_app_data_volume
-    restart: unless-stopped
+    environment:
+      <<: *common-env
+      API_TOKEN: ${API_TOKEN:?missing API token}
+      ADMIN_CHAT_ID: ${ADMIN_CHAT_ID:-}
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
     depends_on:
       redis:
         condition: service_healthy
 
   worker:
-    build: .
+    <<: *app
     command: python worker.py
-    env_file:
-      - .env
-    volumes: *common_app_data_volume
-    restart: unless-stopped
-    depends_on:
-      - redis
+    environment:
+      <<: *common-env
+      UPDATE_INTERVAL_SECONDS: ${UPDATE_INTERVAL_SECONDS:-120}
 
 volumes:
   sqlite-data:
-    driver: local
   redis-data:
-    driver: local
-  logs:
-    driver: local
